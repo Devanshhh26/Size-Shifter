@@ -68,6 +68,10 @@ export class GameManager {
   private giantStompTimer = 0;
   private reverseSafeTimer = 0;
   private reverseEntryGrace = 0;
+  private revivedThisRun = false;
+  private reviveInProgress = false;
+  private reviveShieldTimer = 0;
+  private coinsSavedThisRun = 0;
   private godMode = false;
   private godCooldown = 0;
   private lastFrameMs = 0;
@@ -127,6 +131,9 @@ export class GameManager {
     this.ui = new UIManager(uiRoot, {
       onPlay: () => this.startRun(),
       onRetry: () => this.startRun(),
+      onRevive: () => {
+        void this.handleRevive();
+      },
       onHome: () => this.goToMenu(),
       onPauseToggle: () => this.togglePause(),
       onShrink: () => this.requestSize('SMALL'),
@@ -135,6 +142,14 @@ export class GameManager {
       onToggleMusic: () => this.toggleMusic(),
       onOpenShop: () => this.openShop(),
       onCloseShop: () => this.closeShop(),
+      onOpenGuide: () => {
+        this.audio.playClick();
+        this.ui.showGuide();
+      },
+      onCloseGuide: () => {
+        this.audio.playClick();
+        this.ui.hideGuide();
+      },
       onSelectSkin: (id, cost) => this.handleSkinSelect(id, cost),
       onSelectFace: (id, cost) => this.handleFaceSelect(id, cost),
       onSelectTrail: (id, cost) => this.handleTrailSelect(id, cost),
@@ -308,6 +323,7 @@ export class GameManager {
         this.togglePause();
       }
     } else if (this.state === 'GAMEOVER') {
+      if (this.reviveInProgress) return;
       if (code === 'Space' || code === 'Enter') {
         e.preventDefault();
         this.startRun();
@@ -401,6 +417,11 @@ export class GameManager {
     this.giantStompTimer = 0;
     this.reverseSafeTimer = 0;
     this.reverseEntryGrace = 0;
+    this.revivedThisRun = false;
+    this.reviveInProgress = false;
+    this.reviveShieldTimer = 0;
+    this.coinsSavedThisRun = 0;
+    this.player.setShieldBlink(false, 0);
     this.physics.reset();
     this.chaos.reset();
     this.speedLines.hideAll();
@@ -455,10 +476,15 @@ export class GameManager {
     const finalScore = this.score.getScore();
     const finalDist = this.score.getDistance();
 
-    this.save.addCoins(coinsEarned);
+    // Only persist coins earned since the last Game Over (prevents double-counting after a revive!)
+    const coinsDelta = Math.max(0, coinsEarned - this.coinsSavedThisRun);
+    this.save.addCoins(coinsDelta);
+    this.coinsSavedThisRun = coinsEarned;
     const isNewBest = this.save.updateBest(finalScore, finalDist);
     this.playables.sendScore(finalScore);
     this.pushHudSnapshot();
+
+    const canRevive = !this.revivedThisRun && (this.playables.hasRewardedAds() || import.meta.env.DEV);
 
     window.setTimeout(() => {
       if (this.state !== 'GAMEOVER') return;
@@ -469,8 +495,60 @@ export class GameManager {
         coinsEarned,
         bestScore: this.save.getData().bestScore,
         isNewBest,
+        canRevive,
       });
     }, 520);
+  }
+
+  private async handleRevive(): Promise<void> {
+    if (this.state !== 'GAMEOVER' || this.revivedThisRun || this.reviveInProgress) return;
+    this.reviveInProgress = true;
+    this.audio.playClick();
+    this.ui.setReviveLoading(true);
+
+    // Pause game audio during the rewarded ad (YouTube Playables best practice)
+    const prevSfxMuted = this.audio.isSfxMuted();
+    const prevMusicMuted = this.audio.isMusicMuted();
+    this.audio.setSfxMuted(true);
+    this.audio.setMusicMuted(true);
+
+    let result = await this.playables.requestRewardedAd('revive-run-1');
+
+    // In local Vite dev only (when ytgame SDK isn't present), simulate a short ad break
+    // so you can test the complete Revive flow end-to-end. Stripped from production builds!
+    if (result === 'unavailable' && import.meta.env.DEV) {
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 1200));
+      result = 'earned';
+    }
+
+    // Restore audio state
+    this.audio.setSfxMuted(prevSfxMuted);
+    this.audio.setMusicMuted(prevMusicMuted);
+    this.reviveInProgress = false;
+
+    if (this.state !== 'GAMEOVER') return;
+
+    if (result === 'earned') {
+      this.revivedThisRun = true;
+      this.reviveShieldTimer = 2.4;
+      const mods = this.physics.getModifiers();
+      const respawnY = mods.reverseGravity
+        ? REVERSE_CEILING_Y - this.player.size.getCollisionHeight()
+        : 0;
+      this.player.reviveAt(respawnY, mods.reverseGravity);
+      this.ui.hideGameOver();
+      this.state = 'PLAYING';
+      this.lastFrameMs = performance.now();
+      this.audio.startMusic();
+      this.audio.playPurchase();
+      this.ui.spawnCallout('REVIVED! 🛡 2.4s', '#c084fc');
+      this.ui.flashScreen('#c084fc', 0.25);
+      this.pushHudSnapshot();
+    } else if (result === 'dismissed') {
+      this.ui.setReviveLoading(false, 'Watch the full ad to revive.');
+    } else {
+      this.ui.setReviveLoading(false, 'Ad unavailable right now — try Retry!');
+    }
   }
 
   private loop(nowMs: number): void {
@@ -662,16 +740,22 @@ export class GameManager {
 
     if (this.reverseSafeTimer > 0) this.reverseSafeTimer = Math.max(0, this.reverseSafeTimer - dt);
     if (this.reverseEntryGrace > 0) this.reverseEntryGrace = Math.max(0, this.reverseEntryGrace - dt);
+    if (this.reviveShieldTimer > 0) {
+      this.reviveShieldTimer = Math.max(0, this.reviveShieldTimer - dt);
+      this.player.setShieldBlink(this.reviveShieldTimer > 0, this.runTime);
+    }
 
     // Check ground obstacles normally, or ceiling obstacles when upside-down!
-    if (!mods.reverseGravity) {
-      if (this.reverseSafeTimer <= 0.15) {
-        const died = this.checkObstacleInteractions(dt);
+    if (this.reviveShieldTimer <= 0) {
+      if (!mods.reverseGravity) {
+        if (this.reverseSafeTimer <= 0.15) {
+          const died = this.checkObstacleInteractions(dt);
+          if (died) return;
+        }
+      } else if (this.reverseEntryGrace <= 0) {
+        const died = this.checkCeilingObstacleInteractions(dt);
         if (died) return;
       }
-    } else if (this.reverseEntryGrace <= 0) {
-      const died = this.checkCeilingObstacleInteractions(dt);
-      if (died) return;
     }
 
     // Vertical physics (normal OR Reverse Gravity upside-down running!)
@@ -703,7 +787,8 @@ export class GameManager {
         surface.groundedSurface ||
         this.isFragileBridgeSupporting(this.player.position.z) ||
         narrowSafe ||
-        this.reverseSafeTimer > 0;
+        this.reverseSafeTimer > 0 ||
+        this.reviveShieldTimer > 0;
 
       if (!this.player.grounded) {
         const dropGrav = this.reverseSafeTimer > 0 ? gravity * 0.62 : gravity;
@@ -765,6 +850,7 @@ export class GameManager {
     if (
       !mods.reverseGravity &&
       this.reverseSafeTimer <= 0 &&
+      this.reviveShieldTimer <= 0 &&
       (this.player.position.y < -3.4 || (mods.lavaActive && this.player.position.y <= lavaY + 0.1))
     ) {
       const reason = mods.lavaActive ? 'LAVA SPLASH! 🔥' : 'FELL IN THE GAP!';

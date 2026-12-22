@@ -10,10 +10,12 @@ import {
 } from '../types/game';
 
 export type ShopCategory = 'skins' | 'faces' | 'trails';
+export type GuideCategory = 'basics' | 'obstacles' | 'chaos';
 
 export interface UIActions {
   onPlay: () => void;
   onRetry: () => void;
+  onRevive: () => void;
   onHome: () => void;
   onPauseToggle: () => void;
   onShrink: () => void;
@@ -22,6 +24,8 @@ export interface UIActions {
   onToggleMusic: () => void;
   onOpenShop: () => void;
   onCloseShop: () => void;
+  onOpenGuide: () => void;
+  onCloseGuide: () => void;
   onSelectSkin: (id: SkinId, cost: number) => void;
   onSelectFace: (id: FaceId, cost: number) => void;
   onSelectTrail: (id: TrailId, cost: number) => void;
@@ -32,6 +36,9 @@ export class UIManager {
   private readonly actions: UIActions;
   private readonly menuScreen: HTMLElement;
   private readonly shopOverlay: HTMLElement;
+  private readonly guideOverlay: HTMLElement;
+  private readonly guideContentEl: HTMLElement;
+  private readonly guideTabBtns: HTMLButtonElement[] = [];
   private readonly hudScreen: HTMLElement;
   private readonly pauseOverlay: HTMLElement;
   private readonly gameoverOverlay: HTMLElement;
@@ -67,9 +74,12 @@ export class UIManager {
   private readonly goScoreEl: HTMLElement;
   private readonly goCoinsEl: HTMLElement;
   private readonly goBestEl: HTMLElement;
+  private readonly goReviveBtn: HTMLButtonElement;
+  private readonly goReviveStatusEl: HTMLElement;
 
   private lastHudChaosKey = '';
   private activeShopTab: ShopCategory = 'skins';
+  private activeGuideTab: GuideCategory = 'basics';
 
   constructor(root: HTMLElement, actions: UIActions) {
     this.root = root;
@@ -87,6 +97,7 @@ export class UIManager {
       <div class="menu-top-bar">
         <div class="pill-stat"><span class="icon">🪙</span><span data-el="menu-coins">0</span></div>
         <div style="display:flex;gap:8px;">
+          <button class="icon-btn" data-action="open-guide" title="How to Play" aria-label="How to Play">❓</button>
           <button class="icon-btn" data-action="sfx" title="Toggle SFX" aria-label="Toggle Sound Effects">🔊</button>
           <button class="icon-btn" data-action="music" title="Toggle Music" aria-label="Toggle Music">🎵</button>
         </div>
@@ -133,6 +144,26 @@ export class UIManager {
       </div>
     `;
     this.root.appendChild(this.shopOverlay);
+
+    // ---------------- How to Play Modal ----------------
+    this.guideOverlay = document.createElement('div');
+    this.guideOverlay.className = 'modal-overlay hidden';
+    this.guideOverlay.innerHTML = `
+      <div class="guide-card">
+        <div class="guide-header">
+          <h2 class="guide-title">HOW TO PLAY</h2>
+          <button class="icon-btn" data-action="close-guide" aria-label="Close How to Play">✕</button>
+        </div>
+        <div class="shop-tabs" style="margin-bottom:0;">
+          <button class="shop-tab active" data-guide-tab="basics">BASICS</button>
+          <button class="shop-tab" data-guide-tab="obstacles">OBSTACLES</button>
+          <button class="shop-tab" data-guide-tab="chaos">CHAOS</button>
+        </div>
+        <div class="guide-content" data-el="guide-content"></div>
+        <button class="btn-play" style="max-width:none;height:52px;font-size:1.3rem;animation:none;" data-action="close-guide">GOT IT!</button>
+      </div>
+    `;
+    this.root.appendChild(this.guideOverlay);
 
     // ---------------- Gameplay HUD ----------------
     this.hudScreen = document.createElement('div');
@@ -192,6 +223,7 @@ export class UIManager {
       <div class="modal-card">
         <h2 class="modal-title paused-title">PAUSED</h2>
         <div class="btn-row" style="justify-content:center;margin:14px 0 18px;">
+          <button class="icon-btn" data-action="open-guide" title="How to Play" aria-label="How to Play">❓</button>
           <button class="icon-btn" data-action="sfx" title="Toggle SFX">🔊</button>
           <button class="icon-btn" data-action="music" title="Toggle Music">🎵</button>
         </div>
@@ -233,6 +265,8 @@ export class UIManager {
           </div>
         </div>
         <div class="modal-actions">
+          <button class="btn-revive hidden" data-action="revive">🎬 REVIVE (WATCH AD)</button>
+          <div class="revive-status hidden" data-el="go-revive-status"></div>
           <button class="btn-play" style="max-width:none;height:62px;font-size:1.65rem;" data-action="retry">RETRY</button>
           <button class="btn-secondary" data-action="home">HOME</button>
         </div>
@@ -245,6 +279,7 @@ export class UIManager {
     this.menuBestEl = this.root.querySelector('[data-el="menu-best"]')!;
     this.shopCoinsEl = this.root.querySelector('[data-el="shop-coins"]')!;
     this.shopGridEl = this.root.querySelector('[data-el="shop-grid"]')!;
+    this.guideContentEl = this.root.querySelector('[data-el="guide-content"]')!;
     this.hudDistanceEl = this.root.querySelector('[data-el="hud-dist"]')!;
     this.hudScoreEl = this.root.querySelector('[data-el="hud-score"]')!;
     this.hudCoinsEl = this.root.querySelector('[data-el="hud-coins"]')!;
@@ -266,6 +301,8 @@ export class UIManager {
     this.goScoreEl = this.root.querySelector('[data-el="go-score"]')!;
     this.goCoinsEl = this.root.querySelector('[data-el="go-coins"]')!;
     this.goBestEl = this.root.querySelector('[data-el="go-best"]')!;
+    this.goReviveBtn = this.root.querySelector('[data-action="revive"]') as HTMLButtonElement;
+    this.goReviveStatusEl = this.root.querySelector('[data-el="go-revive-status"]')!;
 
     this.root.querySelectorAll('[data-action="sfx"]').forEach((b) => {
       const btn = b as HTMLButtonElement;
@@ -279,8 +316,27 @@ export class UIManager {
     });
 
     this.root.querySelector('[data-action="play"]')?.addEventListener('click', () => actions.onPlay());
+    this.goReviveBtn.addEventListener('click', () => actions.onRevive());
     this.root.querySelector('[data-action="open-shop"]')?.addEventListener('click', () => actions.onOpenShop());
     this.root.querySelector('[data-action="close-shop"]')?.addEventListener('click', () => actions.onCloseShop());
+    this.root.querySelectorAll('[data-action="open-guide"]').forEach((b) =>
+      b.addEventListener('click', () => actions.onOpenGuide())
+    );
+    this.root.querySelectorAll('[data-action="close-guide"]').forEach((b) =>
+      b.addEventListener('click', () => actions.onCloseGuide())
+    );
+    this.guideOverlay.addEventListener('click', (e) => {
+      if (e.target === this.guideOverlay) actions.onCloseGuide();
+    });
+    this.guideOverlay.querySelectorAll('[data-guide-tab]').forEach((b) => {
+      const btn = b as HTMLButtonElement;
+      this.guideTabBtns.push(btn);
+      btn.addEventListener('click', () => {
+        this.activeGuideTab = btn.dataset.guideTab as GuideCategory;
+        this.guideTabBtns.forEach((t) => t.classList.toggle('active', t === btn));
+        this.renderGuide();
+      });
+    });
     this.root.querySelector('[data-action="pause"]')?.addEventListener('click', () => actions.onPauseToggle());
     this.root.querySelector('[data-action="resume"]')?.addEventListener('click', () => actions.onPauseToggle());
     this.root.querySelectorAll('[data-action="retry"]').forEach((b) =>
@@ -328,9 +384,63 @@ export class UIManager {
     this.menuBestEl.textContent = String(bestScore);
     this.menuScreen.classList.remove('hidden');
     this.shopOverlay.classList.add('hidden');
+    this.guideOverlay.classList.add('hidden');
     this.hudScreen.classList.add('hidden');
     this.pauseOverlay.classList.add('hidden');
     this.gameoverOverlay.classList.add('hidden');
+  }
+
+  showGuide(): void {
+    this.activeGuideTab = 'basics';
+    this.guideTabBtns.forEach((t) => t.classList.toggle('active', t.dataset.guideTab === 'basics'));
+    this.renderGuide();
+    this.guideOverlay.classList.remove('hidden');
+  }
+
+  hideGuide(): void {
+    this.guideOverlay.classList.add('hidden');
+  }
+
+  private renderGuide(): void {
+    if (this.activeGuideTab === 'basics') {
+      this.guideContentEl.innerHTML = `
+        <div class="guide-row shrink">
+          <div class="guide-badge tiny">SHRINK</div>
+          <div class="guide-row-body"><strong>Tiny &amp; Light (0.5×)</strong><br/>Tap left button, <b>A</b>, or <b>←</b>. Fit through tunnels, dodge under low bars/hammers, and cross fragile bridges &amp; narrow beams safely.</div>
+        </div>
+        <div class="guide-row grow">
+          <div class="guide-badge giant">GROW</div>
+          <div class="guide-row-body"><strong>Giant &amp; Strong (1.5×)</strong><br/>Tap right button, <b>D</b>, or <b>→</b>. Smash brick walls (+50), push heavy crates (+40), and leap farther across wide gaps.</div>
+        </div>
+        <div class="guide-row">
+          <div class="guide-badge any">KEYS</div>
+          <div class="guide-row-body"><strong>Shortcuts</strong><br/><b>P</b> / <b>Esc</b> to pause · <b>Space</b> / <b>Enter</b> to start or instantly retry after a wipeout.</div>
+        </div>
+        <div class="guide-note">🪙 Collect coins for skins, faces &amp; trails in the SHOP! Speed ramps up to 2.0× as you survive!</div>
+      `;
+    } else if (this.activeGuideTab === 'obstacles') {
+      this.guideContentEl.innerHTML = `
+        <div class="guide-row shrink"><div class="guide-badge tiny">SHRINK</div><div class="guide-row-body"><strong>Tiny Tunnel &amp; Low Ceiling</strong> — Only Tiny fits under the striped bar.</div></div>
+        <div class="guide-row shrink"><div class="guide-badge tiny">SHRINK</div><div class="guide-row-body"><strong>Fragile Bridge &amp; Narrow Beam</strong> — Tiny crosses safely; Giant cracks/tips them!</div></div>
+        <div class="guide-row shrink"><div class="guide-badge tiny">SHRINK</div><div class="guide-row-body"><strong>Crusher &amp; Rotating Hammer</strong> — Time the swing or duck under while Tiny.</div></div>
+        <div class="guide-row grow"><div class="guide-badge giant">GROW</div><div class="guide-row-body"><strong>Giant Wall</strong> — Only Giant smashes through (+50 pts, +100 in Giant World!).</div></div>
+        <div class="guide-row grow"><div class="guide-badge giant">GROW</div><div class="guide-row-body"><strong>Heavy Push Block</strong> — Only Giant shoves it out of the way (+40 pts, +80 in Giant World!).</div></div>
+        <div class="guide-row grow"><div class="guide-badge giant">GROW</div><div class="guide-row-body"><strong>Large Gap</strong> — Launch pads propel Giant cleanly across the chasm.</div></div>
+        <div class="guide-row"><div class="guide-badge any">PAD</div><div class="guide-row-body"><strong>Bouncy Platform</strong> — Launches you high for coin arcs (extra high when Giant!).</div></div>
+      `;
+    } else {
+      this.guideContentEl.innerHTML = `
+        <div class="guide-row"><div class="guide-badge any">LOW G</div><div class="guide-row-body"><strong>Low Gravity</strong> — Floaty jumps and long air time.</div></div>
+        <div class="guide-row"><div class="guide-badge giant">HIGH G</div><div class="guide-row-body"><strong>High Gravity</strong> — Heavy falling streaks! Giant slows slightly &amp; breaks bridges/beams faster.</div></div>
+        <div class="guide-row"><div class="guide-badge any">BOUNCE</div><div class="guide-row-body"><strong>Bounce World</strong> — Super bouncy pink floors; Giant bounces even higher.</div></div>
+        <div class="guide-row"><div class="guide-badge tiny">SLIP</div><div class="guide-row-body"><strong>Slippery World</strong> — Icy track! Giant slides &amp; wobbles more.</div></div>
+        <div class="guide-row"><div class="guide-badge any">LAVA</div><div class="guide-row-body"><strong>Lava Rising</strong> — Chasing magma wave + escape sequence of bridges, gaps &amp; tunnels!</div></div>
+        <div class="guide-row"><div class="guide-badge giant">MEGA</div><div class="guide-row-body"><strong>Giant World</strong> — Mega track &amp; walls with <b>2× smash/push bonuses</b>!</div></div>
+        <div class="guide-row"><div class="guide-badge any">FLIP</div><div class="guide-row-body"><strong>Reverse Gravity</strong> — Run upside-down on the emerald ceiling with sky gates, walls &amp; glass!</div></div>
+        <div class="guide-row"><div class="guide-badge any">SPIN</div><div class="guide-row-body"><strong>Chaos Rotation</strong> — The track tilts left &amp; right while you run.</div></div>
+        <div class="guide-note">🔥 At <b>120s+ (MAX)</b>, any 2 compatible events can trigger together as <b>DOUBLE CHAOS (+200 pts)</b>!</div>
+      `;
+    }
   }
 
   showShop(saveData: Readonly<SaveData>): void {
@@ -401,6 +511,7 @@ export class UIManager {
   showPlaying(): void {
     this.menuScreen.classList.add('hidden');
     this.shopOverlay.classList.add('hidden');
+    this.guideOverlay.classList.add('hidden');
     this.hudScreen.classList.remove('hidden');
     this.pauseOverlay.classList.add('hidden');
     this.gameoverOverlay.classList.add('hidden');
@@ -422,6 +533,7 @@ export class UIManager {
     coinsEarned: number;
     bestScore: number;
     isNewBest: boolean;
+    canRevive: boolean;
   }): void {
     this.goReasonEl.textContent = params.reason;
     this.goScoreEl.textContent = String(params.score);
@@ -429,7 +541,27 @@ export class UIManager {
     this.goCoinsEl.textContent = `+${params.coinsEarned}`;
     this.goBestEl.textContent = String(params.bestScore);
     this.goNewBestEl.classList.toggle('hidden', !params.isNewBest);
+    this.goReviveBtn.classList.toggle('hidden', !params.canRevive);
+    this.goReviveBtn.disabled = false;
+    this.goReviveBtn.textContent = '🎬 REVIVE (WATCH AD)';
+    this.goReviveStatusEl.classList.add('hidden');
+    this.goReviveStatusEl.textContent = '';
     this.gameoverOverlay.classList.remove('hidden');
+  }
+
+  setReviveLoading(loading: boolean, statusText = ''): void {
+    this.goReviveBtn.disabled = loading;
+    this.goReviveBtn.textContent = loading ? '⏳ LOADING AD...' : '🎬 REVIVE (WATCH AD)';
+    if (statusText) {
+      this.goReviveStatusEl.textContent = statusText;
+      this.goReviveStatusEl.classList.remove('hidden');
+    } else {
+      this.goReviveStatusEl.classList.add('hidden');
+    }
+  }
+
+  hideGameOver(): void {
+    this.gameoverOverlay.classList.add('hidden');
   }
 
   updateHUD(snap: HudSnapshot): void {

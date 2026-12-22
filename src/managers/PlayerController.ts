@@ -376,6 +376,30 @@ export class PlayerController {
     this.size.addSquashImpulse(5.5);
   }
 
+  reviveAt(y: number, upsideDown: boolean): void {
+    this.isRagdoll = false;
+    this.upsideDown = upsideDown;
+    this.flipVisual = upsideDown ? 1 : 0;
+    this.position.set(0, y, this.position.z);
+    this.velocity.set(0, 0, 0);
+    this.grounded = true;
+    this.hurtShakeTimer = 0;
+    this.bodyRoot.rotation.set(0, 0, 0);
+    this.bodyRoot.position.set(0, 0, 0);
+    this.group.rotation.set(0, 0, this.flipVisual * Math.PI);
+    this.bodyMat.emissive.setHex(0x000000);
+    this.shadowBlob.visible = true;
+    this.size.addSquashImpulse(-4.5);
+  }
+
+  setShieldBlink(active: boolean, elapsedSec: number): void {
+    if (!active) {
+      this.group.visible = true;
+      return;
+    }
+    this.group.visible = Math.floor(elapsedSec * 14) % 2 === 0;
+  }
+
   updateMenuShowcase(dt: number): void {
     this.idlePhase += dt * 3.4;
     if (!this.shopPreviewActive) {

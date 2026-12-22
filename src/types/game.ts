@@ -52,7 +52,7 @@ export const SIZE_SPECS: Record<SizeMode, SizeSpec> = {
 
 export const TRACK_WIDTH = 7.2;
 export const BASE_RUN_SPEED = 11.6;
-export const MAX_RUN_SPEED = 17.2;
+export const MAX_RUN_SPEED = 23.2; // exact 2.0x base speed
 export const BASE_GRAVITY = 34.0;
 export const REVERSE_CEILING_Y = 6.2;
 

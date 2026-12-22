@@ -802,8 +802,10 @@ export class WorldGenerator {
 
   private spawnNextSection(runTime: number): void {
     const phase = this.getDifficultyPhase(runTime);
+    // Give slightly more runway at ultra-high speed (1.6x–2.0x) so 2.0x stays exhilarating yet fair!
+    const highSpeedExtra = runTime > 120 ? Math.min(3.2, (runTime - 120) * 0.028) : 0;
     const bufferLen =
-      phase === 'TUTORIAL' ? 14 : phase === 'EASY' ? 12.5 : phase === 'MEDIUM' ? 11.4 : 10.6;
+      (phase === 'TUTORIAL' ? 14 : phase === 'EASY' ? 12.5 : phase === 'MEDIUM' ? 11.4 : 10.6) + highSpeedExtra;
     const extraSpeed = phase === 'ADVANCED' ? 1.5 : phase === 'MEDIUM' ? 0.7 : 0;
 
     if (this.tutorialIndex < this.tutorialSequence.length) {
@@ -835,7 +837,7 @@ export class WorldGenerator {
       this.lastKind = second;
 
       // Tight but fair sub-gap so players feel the SHRINK -> GROW rhythm rush!
-      const subGap = phase === 'ADVANCED' ? 6.0 : phase === 'MEDIUM' ? 6.6 : 7.2;
+      const subGap = (phase === 'ADVANCED' ? 6.0 : phase === 'MEDIUM' ? 6.6 : 7.2) + highSpeedExtra * 0.6;
       const startZ = this.frontierZ;
       this.promptZones.push({
         zStart: startZ + 1.0,
