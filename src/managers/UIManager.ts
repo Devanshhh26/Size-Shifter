@@ -8,12 +8,17 @@ import {
   type SkinId,
   type TrailId,
 } from '../types/game';
+import { LEVELS } from '../data/levels';
 
 export type ShopCategory = 'skins' | 'faces' | 'trails';
 export type GuideCategory = 'basics' | 'obstacles' | 'chaos';
 
 export interface UIActions {
-  onPlay: () => void;
+  onPlaySurvival: () => void;
+  onOpenLevels: () => void;
+  onCloseLevels: () => void;
+  onStartLevel: (levelId: number) => void;
+  onNextLevel: () => void;
   onRetry: () => void;
   onRevive: () => void;
   onHome: () => void;
@@ -35,6 +40,13 @@ export class UIManager {
   private readonly root: HTMLElement;
   private readonly actions: UIActions;
   private readonly menuScreen: HTMLElement;
+  private readonly levelsOverlay: HTMLElement;
+  private readonly levelsGridEl: HTMLElement;
+  private readonly levelsStarsEl: HTMLElement;
+  private readonly levelsRangeTabsEl: HTMLElement;
+  private activeLevelPage = 0;
+  private lastLevelSave: Readonly<SaveData> | null = null;
+  private readonly levelCompleteOverlay: HTMLElement;
   private readonly shopOverlay: HTMLElement;
   private readonly guideOverlay: HTMLElement;
   private readonly guideContentEl: HTMLElement;
@@ -47,12 +59,15 @@ export class UIManager {
   // Dynamic elements
   private readonly menuCoinsEl: HTMLElement;
   private readonly menuBestEl: HTMLElement;
+  private readonly menuLevelsSubEl: HTMLElement;
   private readonly shopCoinsEl: HTMLElement;
   private readonly shopGridEl: HTMLElement;
   private readonly hudDistanceEl: HTMLElement;
   private readonly hudScoreEl: HTMLElement;
   private readonly hudCoinsEl: HTMLElement;
   private readonly levelBadgeEl: HTMLElement;
+  private readonly hudLevelProgEl: HTMLElement;
+  private readonly hudLevelProgFillEl: HTMLElement;
   private readonly sizeBadgeEl: HTMLElement;
   private readonly sizeBadgeIconEl: HTMLElement;
   private readonly sizeBadgeTextEl: HTMLElement;
@@ -76,6 +91,12 @@ export class UIManager {
   private readonly goBestEl: HTMLElement;
   private readonly goReviveBtn: HTMLButtonElement;
   private readonly goReviveStatusEl: HTMLElement;
+  private readonly lcTitleEl: HTMLElement;
+  private readonly lcStarsEl: HTMLElement;
+  private readonly lcCoinsEl: HTMLElement;
+  private readonly lcBonusEl: HTMLElement;
+  private readonly lcGoalEl: HTMLElement;
+  private readonly lcNextBtn: HTMLButtonElement;
 
   private lastHudChaosKey = '';
   private activeShopTab: ShopCategory = 'skins';
@@ -110,13 +131,19 @@ export class UIManager {
 
       <div class="menu-footer">
         <div class="best-strip">🏆 BEST: <span data-el="menu-best">0</span> pts</div>
-        <div class="menu-btn-row">
-          <button class="btn-play" data-action="play">PLAY!</button>
-          <button class="btn-shop" data-action="open-shop" aria-label="Open Shop">
-            <span class="shop-ico">🛍️</span>
-            <span>SHOP</span>
+        <div class="menu-modes-row">
+          <button class="btn-mode survival" data-action="play-survival">
+            <span class="mode-title">SURVIVAL</span>
+            <span class="mode-sub">ENDLESS · 2.0×</span>
+          </button>
+          <button class="btn-mode levels" data-action="open-levels">
+            <span class="mode-title">LEVELS</span>
+            <span class="mode-sub" data-el="menu-levels-sub">0/36 ★</span>
           </button>
         </div>
+        <button class="btn-shop-compact" data-action="open-shop" aria-label="Open Shop">
+          <span>🛍️</span><span>SHOP</span>
+        </button>
         <div class="menu-hint">
           <span><span class="keycap">A</span> / <span class="keycap">←</span> SHRINK</span>
           <span style="opacity:.4">|</span>
@@ -165,6 +192,53 @@ export class UIManager {
     `;
     this.root.appendChild(this.guideOverlay);
 
+    // ---------------- Level Select Modal ----------------
+    this.levelsOverlay = document.createElement('div');
+    this.levelsOverlay.className = 'modal-overlay hidden';
+    this.levelsOverlay.innerHTML = `
+      <div class="guide-card">
+        <div class="guide-header">
+          <h2 class="guide-title">LEVELS</h2>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <div class="pill-stat" style="font-size:0.85rem;padding:4px 10px;">⭐ <span data-el="levels-stars">0</span>/${LEVELS.length * 3}</div>
+            <button class="icon-btn" data-action="close-levels" aria-label="Close Levels">✕</button>
+          </div>
+        </div>
+        <div class="level-range-tabs" data-el="levels-range-tabs"></div>
+        <div class="level-grid" data-el="levels-grid"></div>
+      </div>
+    `;
+    this.root.appendChild(this.levelsOverlay);
+
+    // ---------------- Level Complete Modal ----------------
+    this.levelCompleteOverlay = document.createElement('div');
+    this.levelCompleteOverlay.className = 'modal-overlay hidden';
+    this.levelCompleteOverlay.innerHTML = `
+      <div class="modal-card">
+        <h2 class="modal-title clear-title" data-el="lc-title">LEVEL 1 CLEAR!</h2>
+        <div class="clear-stars" data-el="lc-stars">★★★</div>
+        <div style="font-size:0.78rem;font-weight:900;color:#475569;margin-bottom:8px;" data-el="lc-goal">3★ GOAL: 12 COINS</div>
+        <div class="stats-grid" style="margin-top:8px;">
+          <div class="stat-box">
+            <div class="stat-value" data-el="lc-coins">+0</div>
+            <div class="stat-label">RUN COINS</div>
+          </div>
+          <div class="stat-box" style="background:#fef3c7;">
+            <div class="stat-value" data-el="lc-bonus">+30</div>
+            <div class="stat-label">CLEAR BONUS</div>
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button class="btn-play" style="max-width:none;height:58px;font-size:1.45rem;" data-action="next-level">NEXT LEVEL ➔</button>
+          <div class="btn-row">
+            <button class="btn-secondary" data-action="retry">REPLAY</button>
+            <button class="btn-secondary" data-action="open-levels-from-lc">LEVELS</button>
+          </div>
+        </div>
+      </div>
+    `;
+    this.root.appendChild(this.levelCompleteOverlay);
+
     // ---------------- Gameplay HUD ----------------
     this.hudScreen = document.createElement('div');
     this.hudScreen.className = 'hud-screen hidden';
@@ -178,6 +252,9 @@ export class UIManager {
                 <div class="score-meta">SCORE <span data-el="hud-score">0</span></div>
               </div>
               <div class="level-badge lvl-1" data-el="level-badge">LVL 1 · 1.0×</div>
+              <div class="hud-level-prog hidden" data-el="hud-level-prog">
+                <div class="hud-level-prog-track"><div class="hud-level-prog-fill" data-el="hud-level-prog-fill"></div></div>
+              </div>
             </div>
             <div class="pill-stat" style="align-self:flex-start;"><span class="icon">🪙</span><span data-el="hud-coins">0</span></div>
           </div>
@@ -277,6 +354,10 @@ export class UIManager {
     // Cache element references
     this.menuCoinsEl = this.root.querySelector('[data-el="menu-coins"]')!;
     this.menuBestEl = this.root.querySelector('[data-el="menu-best"]')!;
+    this.menuLevelsSubEl = this.root.querySelector('[data-el="menu-levels-sub"]')!;
+    this.levelsGridEl = this.root.querySelector('[data-el="levels-grid"]')!;
+    this.levelsStarsEl = this.root.querySelector('[data-el="levels-stars"]')!;
+    this.levelsRangeTabsEl = this.root.querySelector('[data-el="levels-range-tabs"]')!;
     this.shopCoinsEl = this.root.querySelector('[data-el="shop-coins"]')!;
     this.shopGridEl = this.root.querySelector('[data-el="shop-grid"]')!;
     this.guideContentEl = this.root.querySelector('[data-el="guide-content"]')!;
@@ -284,6 +365,8 @@ export class UIManager {
     this.hudScoreEl = this.root.querySelector('[data-el="hud-score"]')!;
     this.hudCoinsEl = this.root.querySelector('[data-el="hud-coins"]')!;
     this.levelBadgeEl = this.root.querySelector('[data-el="level-badge"]')!;
+    this.hudLevelProgEl = this.root.querySelector('[data-el="hud-level-prog"]')!;
+    this.hudLevelProgFillEl = this.root.querySelector('[data-el="hud-level-prog-fill"]')!;
     this.sizeBadgeEl = this.root.querySelector('[data-el="size-badge"]')!;
     this.sizeBadgeIconEl = this.root.querySelector('[data-el="size-icon"]')!;
     this.sizeBadgeTextEl = this.root.querySelector('[data-el="size-text"]')!;
@@ -303,6 +386,12 @@ export class UIManager {
     this.goBestEl = this.root.querySelector('[data-el="go-best"]')!;
     this.goReviveBtn = this.root.querySelector('[data-action="revive"]') as HTMLButtonElement;
     this.goReviveStatusEl = this.root.querySelector('[data-el="go-revive-status"]')!;
+    this.lcTitleEl = this.root.querySelector('[data-el="lc-title"]')!;
+    this.lcStarsEl = this.root.querySelector('[data-el="lc-stars"]')!;
+    this.lcCoinsEl = this.root.querySelector('[data-el="lc-coins"]')!;
+    this.lcBonusEl = this.root.querySelector('[data-el="lc-bonus"]')!;
+    this.lcGoalEl = this.root.querySelector('[data-el="lc-goal"]')!;
+    this.lcNextBtn = this.root.querySelector('[data-action="next-level"]') as HTMLButtonElement;
 
     this.root.querySelectorAll('[data-action="sfx"]').forEach((b) => {
       const btn = b as HTMLButtonElement;
@@ -315,7 +404,14 @@ export class UIManager {
       btn.addEventListener('click', () => actions.onToggleMusic());
     });
 
-    this.root.querySelector('[data-action="play"]')?.addEventListener('click', () => actions.onPlay());
+    this.root.querySelector('[data-action="play-survival"]')?.addEventListener('click', () => actions.onPlaySurvival());
+    this.root.querySelector('[data-action="open-levels"]')?.addEventListener('click', () => actions.onOpenLevels());
+    this.root.querySelector('[data-action="open-levels-from-lc"]')?.addEventListener('click', () => actions.onOpenLevels());
+    this.root.querySelector('[data-action="close-levels"]')?.addEventListener('click', () => actions.onCloseLevels());
+    this.levelsOverlay.addEventListener('click', (e) => {
+      if (e.target === this.levelsOverlay) actions.onCloseLevels();
+    });
+    this.lcNextBtn.addEventListener('click', () => actions.onNextLevel());
     this.goReviveBtn.addEventListener('click', () => actions.onRevive());
     this.root.querySelector('[data-action="open-shop"]')?.addEventListener('click', () => actions.onOpenShop());
     this.root.querySelector('[data-action="close-shop"]')?.addEventListener('click', () => actions.onCloseShop());
@@ -379,15 +475,112 @@ export class UIManager {
     }
   }
 
-  showMenu(totalCoins: number, bestScore: number): void {
+  showMenu(totalCoins: number, bestScore: number, totalStars = 0): void {
     this.menuCoinsEl.textContent = String(totalCoins);
     this.menuBestEl.textContent = String(bestScore);
+    this.menuLevelsSubEl.textContent = `${totalStars}/${LEVELS.length * 3} ★`;
     this.menuScreen.classList.remove('hidden');
+    this.levelsOverlay.classList.add('hidden');
+    this.levelCompleteOverlay.classList.add('hidden');
     this.shopOverlay.classList.add('hidden');
     this.guideOverlay.classList.add('hidden');
     this.hudScreen.classList.add('hidden');
     this.pauseOverlay.classList.add('hidden');
     this.gameoverOverlay.classList.add('hidden');
+  }
+
+  showLevels(saveData: Readonly<SaveData>): void {
+    this.lastLevelSave = saveData;
+    this.menuScreen.classList.add('hidden');
+    this.levelCompleteOverlay.classList.add('hidden');
+    this.gameoverOverlay.classList.add('hidden');
+    this.hudScreen.classList.add('hidden');
+    this.pauseOverlay.classList.add('hidden');
+    this.levelsStarsEl.textContent = String(
+      Object.values(saveData.levelStars).reduce((a, b) => a + b, 0)
+    );
+
+    // Jump straight to the 20-level page containing the player's latest unlocked level!
+    const pageSize = 20;
+    this.activeLevelPage = Math.min(
+      Math.ceil(LEVELS.length / pageSize) - 1,
+      Math.floor((Math.max(1, saveData.highestUnlockedLevel) - 1) / pageSize)
+    );
+    this.renderLevelRangeTabs(pageSize);
+    this.renderLevelPage(pageSize);
+    this.levelsOverlay.classList.remove('hidden');
+  }
+
+  private renderLevelRangeTabs(pageSize: number): void {
+    this.levelsRangeTabsEl.innerHTML = '';
+    const pageCount = Math.ceil(LEVELS.length / pageSize);
+    for (let p = 0; p < pageCount; p++) {
+      const start = p * pageSize + 1;
+      const end = Math.min(LEVELS.length, (p + 1) * pageSize);
+      const btn = document.createElement('button');
+      btn.className = `range-tab ${p === this.activeLevelPage ? 'active' : ''}`;
+      btn.textContent = `${start}–${end}`;
+      btn.addEventListener('click', () => {
+        this.activeLevelPage = p;
+        this.renderLevelRangeTabs(pageSize);
+        this.renderLevelPage(pageSize);
+      });
+      this.levelsRangeTabsEl.appendChild(btn);
+    }
+  }
+
+  private renderLevelPage(pageSize: number): void {
+    const saveData = this.lastLevelSave;
+    if (!saveData) return;
+    this.levelsGridEl.innerHTML = '';
+    const startIdx = this.activeLevelPage * pageSize;
+    const slice = LEVELS.slice(startIdx, startIdx + pageSize);
+
+    for (const lv of slice) {
+      const unlocked = lv.id <= saveData.highestUnlockedLevel;
+      const stars = saveData.levelStars[lv.id] ?? 0;
+      const card = document.createElement('button');
+      card.className = `level-card ${!unlocked ? 'locked' : stars > 0 ? 'cleared' : ''}`;
+      card.disabled = !unlocked;
+      const starText = unlocked
+        ? '★'.repeat(stars) + '☆'.repeat(3 - stars)
+        : '🔒';
+      card.innerHTML = `
+        <div class="level-num">${lv.id}</div>
+        <div class="level-tag" style="background:${lv.accent}">${lv.badge}</div>
+        <div class="level-dist">${lv.targetDistance}m</div>
+        <div class="level-stars" style="color:${unlocked ? '#f59e0b' : '#64748b'}">${starText}</div>
+      `;
+      if (unlocked) {
+        card.addEventListener('click', () => this.actions.onStartLevel(lv.id));
+      }
+      this.levelsGridEl.appendChild(card);
+    }
+  }
+
+  hideLevels(): void {
+    this.levelsOverlay.classList.add('hidden');
+  }
+
+  showLevelComplete(params: {
+    levelId: number;
+    stars: number;
+    coinsRun: number;
+    clearBonus: number;
+    starCoinTarget: number;
+    hasNext: boolean;
+  }): void {
+    this.lcTitleEl.textContent = `LEVEL ${params.levelId} CLEAR!`;
+    this.lcStarsEl.textContent = '★'.repeat(params.stars) + '☆'.repeat(3 - params.stars);
+    this.lcStarsEl.style.color = '#f59e0b';
+    this.lcCoinsEl.textContent = `+${params.coinsRun}`;
+    this.lcBonusEl.textContent = `+${params.clearBonus}`;
+    this.lcGoalEl.textContent =
+      params.stars >= 3
+        ? 'PERFECT 3★ CLEAR!'
+        : `3★ GOAL: ${params.starCoinTarget} COINS`;
+    this.lcNextBtn.textContent = params.hasNext ? 'NEXT LEVEL ➔' : 'PLAY AGAIN';
+    this.levelCompleteOverlay.classList.remove('hidden');
   }
 
   showGuide(): void {
@@ -510,6 +703,8 @@ export class UIManager {
 
   showPlaying(): void {
     this.menuScreen.classList.add('hidden');
+    this.levelsOverlay.classList.add('hidden');
+    this.levelCompleteOverlay.classList.add('hidden');
     this.shopOverlay.classList.add('hidden');
     this.guideOverlay.classList.add('hidden');
     this.hudScreen.classList.remove('hidden');
@@ -565,13 +760,23 @@ export class UIManager {
   }
 
   updateHUD(snap: HudSnapshot): void {
-    this.hudDistanceEl.textContent = `${snap.distance}m`;
+    this.hudDistanceEl.textContent =
+      snap.mode === 'level' ? `${Math.min(snap.targetDistance, snap.distance)}/${snap.targetDistance}m` : `${snap.distance}m`;
     this.hudScoreEl.textContent = String(snap.score);
     this.hudCoinsEl.textContent = String(snap.coinsRun);
 
-    const lvlLabel = snap.level >= 4 ? '🔥 MAX' : `LVL ${snap.level}`;
-    this.levelBadgeEl.className = `level-badge lvl-${Math.min(4, Math.max(1, snap.level))}`;
-    this.levelBadgeEl.textContent = `${lvlLabel} · ${snap.speedMult.toFixed(1)}×`;
+    if (snap.mode === 'level') {
+      this.levelBadgeEl.className = 'level-badge lvl-2';
+      this.levelBadgeEl.textContent = `LVL ${snap.levelNumber} · ${snap.speedMult.toFixed(1)}×`;
+      this.hudLevelProgEl.classList.remove('hidden');
+      const pct = Math.max(0, Math.min(100, (snap.distance / Math.max(1, snap.targetDistance)) * 100));
+      this.hudLevelProgFillEl.style.width = `${pct.toFixed(1)}%`;
+    } else {
+      const lvlLabel = snap.level >= 4 ? '🔥 MAX' : `LVL ${snap.level}`;
+      this.levelBadgeEl.className = `level-badge lvl-${Math.min(4, Math.max(1, snap.level))}`;
+      this.levelBadgeEl.textContent = `${lvlLabel} · ${snap.speedMult.toFixed(1)}×`;
+      this.hudLevelProgEl.classList.add('hidden');
+    }
 
     const t = snap.targetSize;
     this.shrinkBtnEl.classList.toggle('active', t === 'SMALL');

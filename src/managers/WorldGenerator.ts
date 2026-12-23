@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { REVERSE_CEILING_Y, TRACK_WIDTH, type DifficultyPhase, type ObstacleKind } from '../types/game';
+import type { LevelDefinition } from '../data/levels';
 import { ObstacleManager } from './ObstacleManager';
 import { CoinManager } from './CoinManager';
 
@@ -120,6 +121,9 @@ export class WorldGenerator {
 
   private promptZones: Array<{ zStart: number; zEnd: number; text: string }> = [];
   private activeFloorOverride: 'NORMAL' | 'SLIPPERY' | 'BOUNCE' = 'NORMAL';
+  private activeLevel: LevelDefinition | null = null;
+  private finishSpawned = false;
+  private readonly finishGroup = new THREE.Group();
 
   constructor(scene: THREE.Scene, obstacles: ObstacleManager, coins: CoinManager) {
     this.obstacles = obstacles;
@@ -209,8 +213,87 @@ export class WorldGenerator {
     this.ceilingGroup.visible = false;
     this.worldRoot.add(this.ceilingGroup);
     this.worldRoot.add(this.ceilingObstaclesGroup);
+    this.finishGroup.visible = false;
+    this.worldRoot.add(this.finishGroup);
+    this.buildFinishArch();
 
     this.initClouds();
+  }
+
+  private buildFinishArch(): void {
+    const checkerCanvas = document.createElement('canvas');
+    checkerCanvas.width = 256;
+    checkerCanvas.height = 64;
+    const ctx = checkerCanvas.getContext('2d')!;
+    const sq = 32;
+    for (let y = 0; y < 64; y += sq) {
+      for (let x = 0; x < 256; x += sq) {
+        ctx.fillStyle = ((x / sq + y / sq) % 2 === 0) ? '#ffffff' : '#1a2238';
+        ctx.fillRect(x, y, sq, sq);
+      }
+    }
+    const checkerTex = new THREE.CanvasTexture(checkerCanvas);
+    checkerTex.wrapS = THREE.RepeatWrapping;
+    checkerTex.wrapT = THREE.RepeatWrapping;
+
+    const signCanvas = document.createElement('canvas');
+    signCanvas.width = 512;
+    signCanvas.height = 140;
+    const sctx = signCanvas.getContext('2d')!;
+    sctx.fillStyle = '#ffd43b';
+    sctx.strokeStyle = '#1a2238';
+    sctx.lineWidth = 14;
+    sctx.beginPath();
+    sctx.roundRect(10, 10, 492, 120, 28);
+    sctx.fill();
+    sctx.stroke();
+    sctx.font = '900 76px "Trebuchet MS", "Arial Rounded MT Bold", sans-serif';
+    sctx.textAlign = 'center';
+    sctx.textBaseline = 'middle';
+    sctx.lineWidth = 10;
+    sctx.strokeStyle = '#1a2238';
+    sctx.strokeText('FINISH!', 256, 72);
+    sctx.fillStyle = '#16a34a';
+    sctx.fillText('FINISH!', 256, 72);
+    const signTex = new THREE.CanvasTexture(signCanvas);
+
+    const pillarMat = new THREE.MeshStandardMaterial({ color: 0xffd43b, roughness: 0.28, metalness: 0.35 });
+    const lPillar = new THREE.Mesh(new THREE.BoxGeometry(0.85, 5.4, 0.85), pillarMat);
+    lPillar.position.set(-TRACK_WIDTH * 0.5 + 0.2, 2.7, 0);
+    lPillar.castShadow = true;
+    const rPillar = new THREE.Mesh(new THREE.BoxGeometry(0.85, 5.4, 0.85), pillarMat);
+    rPillar.position.set(TRACK_WIDTH * 0.5 - 0.2, 2.7, 0);
+    rPillar.castShadow = true;
+
+    const banner = new THREE.Mesh(
+      new THREE.BoxGeometry(TRACK_WIDTH + 0.6, 1.15, 0.65),
+      new THREE.MeshBasicMaterial({ map: checkerTex, fog: false })
+    );
+    banner.position.set(0, 4.9, 0);
+
+    const sign = new THREE.Mesh(
+      new THREE.PlaneGeometry(4.2, 1.15),
+      new THREE.MeshBasicMaterial({ map: signTex, transparent: true, fog: false })
+    );
+    sign.position.set(0, 6.05, 0.4);
+
+    // Checkered finish floor strip
+    const floorStrip = new THREE.Mesh(
+      new THREE.PlaneGeometry(TRACK_WIDTH, 1.8),
+      new THREE.MeshBasicMaterial({ map: checkerTex })
+    );
+    floorStrip.rotation.x = -Math.PI / 2;
+    floorStrip.position.set(0, 0.04, 0);
+
+    // Glowing orb toppers
+    const orbGeo = new THREE.SphereGeometry(0.58, 12, 10);
+    const orbMat = new THREE.MeshStandardMaterial({ color: 0x4ade80, emissive: 0x22c55e, emissiveIntensity: 0.45 });
+    const orbL = new THREE.Mesh(orbGeo, orbMat);
+    orbL.position.set(-TRACK_WIDTH * 0.5 + 0.2, 5.75, 0);
+    const orbR = new THREE.Mesh(orbGeo, orbMat);
+    orbR.position.set(TRACK_WIDTH * 0.5 - 0.2, 5.75, 0);
+
+    this.finishGroup.add(lPillar, rPillar, banner, sign, floorStrip, orbL, orbR);
   }
 
   private initClouds(): void {
@@ -258,7 +341,10 @@ export class WorldGenerator {
     }
   }
 
-  reset(): void {
+  reset(levelDef: LevelDefinition | null = null): void {
+    this.activeLevel = levelDef;
+    this.finishSpawned = false;
+    this.finishGroup.visible = false;
     for (const seg of this.segments) {
       this.trackGroup.remove(seg.group);
     }
@@ -296,8 +382,18 @@ export class WorldGenerator {
     this.rotationAmpCurrent = 0;
     this.worldRoot.rotation.z = 0;
 
-    this.addTrackPlatform(this.frontierZ, 44);
-    this.coins.spawnLine(0, 1.0, -4, 4, 2.2);
+    if (levelDef) {
+      this.addTrackPlatform(this.frontierZ, 36);
+      this.coins.spawnLine(0, 1.0, -3, 4, 2.2);
+      this.promptZones.push({
+        zStart: 4,
+        zEnd: -16,
+        text: `LVL ${levelDef.id}: ${levelDef.name} (${levelDef.targetDistance}m)`,
+      });
+    } else {
+      this.addTrackPlatform(this.frontierZ, 44);
+      this.coins.spawnLine(0, 1.0, -4, 4, 2.2);
+    }
     this.fillAhead(0, 0);
   }
 
@@ -801,6 +897,65 @@ export class WorldGenerator {
   }
 
   private spawnNextSection(runTime: number): void {
+    // LEVEL MODE: spawn curated escalating obstacles up to the checkered Finish Line!
+    if (this.activeLevel) {
+      const targetZ = -this.activeLevel.targetDistance;
+      if (this.finishSpawned) {
+        this.addTrackPlatform(this.frontierZ, 30);
+        return;
+      }
+      // Leave a clean victory stretch leading right into the checkered FINISH archway!
+      if (this.frontierZ <= targetZ + 22) {
+        const stretchLen = Math.max(12, this.frontierZ - targetZ) + 42;
+        this.addTrackPlatform(this.frontierZ, stretchLen);
+        this.coins.spawnLine(0, 1.0, targetZ + 12, 4, 2.4);
+        this.finishGroup.position.set(0, 0, targetZ);
+        this.finishGroup.visible = true;
+        this.finishSpawned = true;
+        return;
+      }
+
+      const lv = this.activeLevel;
+      const lvPhase: DifficultyPhase =
+        lv.id <= 3 ? 'EASY' : lv.id <= 8 ? 'MEDIUM' : 'ADVANCED';
+
+      if (this.lavaEscapeQueue.length > 0) {
+        const nextKind = this.lavaEscapeQueue.shift()!;
+        this.lastKind = nextKind;
+        const lavaBuffer = nextKind === 'fragile_bridge' ? 7.8 : 8.6;
+        this.spawnObstacleUnit(nextKind, lavaBuffer, lvPhase, lv.extraSpeed + 0.4);
+        return;
+      }
+
+      const pickFromLevel = (exclude?: ObstacleKind | null): ObstacleKind => {
+        const pool = lv.obstacles.filter((k) => k !== exclude);
+        const list = pool.length > 0 ? pool : lv.obstacles;
+        return list[Math.floor(Math.random() * list.length)];
+      };
+
+      // Filter combo pairs so Level Mode only combos obstacles unlocked for this level!
+      const validCombos = this.comboPairs.filter(
+        ([a, b]) => lv.obstacles.includes(a) && lv.obstacles.includes(b)
+      );
+      if (
+        validCombos.length > 0 &&
+        Math.random() < lv.comboChance &&
+        this.frontierZ > targetZ + 48
+      ) {
+        const [first, second] = validCombos[Math.floor(Math.random() * validCombos.length)];
+        this.lastKind = second;
+        const subGap = Math.max(6.2, lv.bufferLen * 0.56);
+        this.spawnObstacleUnit(first, lv.bufferLen, lvPhase, lv.extraSpeed);
+        this.spawnObstacleUnit(second, subGap, lvPhase, lv.extraSpeed, 0.1);
+        return;
+      }
+
+      const kind = pickFromLevel(this.lastKind);
+      this.lastKind = kind;
+      this.spawnObstacleUnit(kind, lv.bufferLen, lvPhase, lv.extraSpeed);
+      return;
+    }
+
     const phase = this.getDifficultyPhase(runTime);
     // Give slightly more runway at ultra-high speed (1.6x–2.0x) so 2.0x stays exhilarating yet fair!
     const highSpeedExtra = runTime > 120 ? Math.min(3.2, (runTime - 120) * 0.028) : 0;

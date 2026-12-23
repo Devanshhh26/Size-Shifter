@@ -14,6 +14,8 @@ const DEFAULT_SAVE: SaveData = {
   equippedSkin: 'coral',
   equippedFace: 'classic',
   equippedTrail: 'none',
+  highestUnlockedLevel: 1,
+  levelStars: {},
 };
 
 export class SaveManager {
@@ -54,6 +56,21 @@ export class SaveManager {
           ? parsed.equippedTrail
           : 'none';
 
+      const highestUnlockedLevel =
+        Number.isFinite(parsed.highestUnlockedLevel) && parsed.highestUnlockedLevel! >= 1
+          ? Math.floor(parsed.highestUnlockedLevel!)
+          : 1;
+      const levelStars: Record<number, number> = {};
+      if (parsed.levelStars && typeof parsed.levelStars === 'object') {
+        for (const [k, v] of Object.entries(parsed.levelStars)) {
+          const id = Number(k);
+          const stars = Number(v);
+          if (Number.isInteger(id) && id >= 1 && Number.isFinite(stars) && stars >= 1) {
+            levelStars[id] = Math.min(3, Math.floor(stars));
+          }
+        }
+      }
+
       return {
         bestScore: Number.isFinite(parsed.bestScore) ? Math.max(0, Math.floor(parsed.bestScore!)) : 0,
         bestDistance: Number.isFinite(parsed.bestDistance) ? Math.max(0, Math.floor(parsed.bestDistance!)) : 0,
@@ -66,6 +83,8 @@ export class SaveManager {
         equippedSkin,
         equippedFace,
         equippedTrail,
+        highestUnlockedLevel,
+        levelStars,
       };
     } catch {
       return this.cloneDefault();
@@ -78,6 +97,7 @@ export class SaveManager {
       unlockedSkins: [...DEFAULT_SAVE.unlockedSkins],
       unlockedFaces: [...DEFAULT_SAVE.unlockedFaces],
       unlockedTrails: [...DEFAULT_SAVE.unlockedTrails],
+      levelStars: {},
     };
   }
 
@@ -165,5 +185,23 @@ export class SaveManager {
     this.data.equippedTrail = id;
     this.persist();
     return 'bought';
+  }
+
+  recordLevelClear(levelId: number, stars: number, maxLevelCount: number): boolean {
+    const prev = this.data.levelStars[levelId] ?? 0;
+    let newRecord = false;
+    if (stars > prev) {
+      this.data.levelStars[levelId] = Math.min(3, Math.max(1, Math.floor(stars)));
+      newRecord = true;
+    }
+    if (levelId >= this.data.highestUnlockedLevel && levelId < maxLevelCount) {
+      this.data.highestUnlockedLevel = levelId + 1;
+    }
+    this.persist();
+    return newRecord;
+  }
+
+  getTotalStars(): number {
+    return Object.values(this.data.levelStars).reduce((acc, s) => acc + s, 0);
   }
 }

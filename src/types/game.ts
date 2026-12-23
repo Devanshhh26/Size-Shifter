@@ -1,4 +1,6 @@
-export type GameState = 'MENU' | 'PLAYING' | 'PAUSED' | 'GAMEOVER';
+export type GameState = 'MENU' | 'PLAYING' | 'PAUSED' | 'GAMEOVER' | 'LEVEL_COMPLETE';
+
+export type GameMode = 'survival' | 'level';
 
 export type SizeMode = 'SMALL' | 'NORMAL' | 'GIANT';
 
@@ -353,9 +355,15 @@ export interface SaveData {
   equippedSkin: SkinId;
   equippedFace: FaceId;
   equippedTrail: TrailId;
+  highestUnlockedLevel: number;
+  levelStars: Record<number, number>;
 }
 
 export interface HudSnapshot {
+  mode: GameMode;
+  levelNumber: number;
+  levelName: string;
+  targetDistance: number;
   distance: number;
   score: number;
   coinsRun: number;

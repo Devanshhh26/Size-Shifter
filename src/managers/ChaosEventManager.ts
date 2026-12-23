@@ -42,6 +42,10 @@ export class ChaosEventManager {
   private activeEvents: ChaosEventSpec[] = [];
   private recentHistory: ChaosEventId[] = [];
   private eventsSurvived = 0;
+  // Level Mode overrides
+  private levelMode: 'none' | 'single' | 'double' | null = null;
+  private levelFixedEvent: ChaosEventId | null = null;
+  private levelInterval = 5;
 
   constructor() {
     this.doublePairs = [];
@@ -85,9 +89,40 @@ export class ChaosEventManager {
     this.activeEvents = [];
     this.recentHistory = [];
     this.eventsSurvived = 0;
+    this.levelMode = null;
+    this.levelFixedEvent = null;
+    this.levelInterval = 5;
+  }
+
+  configureForLevel(
+    mode: 'none' | 'single' | 'double',
+    fixedEvent?: ChaosEventId,
+    interval = 5
+  ): void {
+    this.levelMode = mode;
+    this.levelFixedEvent = fixedEvent ?? null;
+    this.levelInterval = interval;
+    this.phase = 'IDLE';
+    this.activeEvents = [];
+    this.timer = Math.max(2.5, interval * 0.65);
+    this.totalDuration = this.timer;
   }
 
   private pickNextEvents(runTime: number): ChaosEventSpec[] {
+    if (this.levelMode === 'single' && this.levelFixedEvent) {
+      return [CHAOS_EVENTS[this.levelFixedEvent]];
+    }
+    if (this.levelMode === 'double') {
+      if (this.levelFixedEvent) {
+        const partners = this.eventPool.filter((id) =>
+          this.areCompatible(this.levelFixedEvent!, id)
+        );
+        const partner = partners[Math.floor(Math.random() * partners.length)];
+        return [CHAOS_EVENTS[this.levelFixedEvent], CHAOS_EVENTS[partner]];
+      }
+      return this.pickRandomDoublePair();
+    }
+
     // At 120s+, 55% chance to trigger any compatible Double Chaos pair!
     if (runTime >= 120 && Math.random() < 0.55) {
       return this.pickRandomDoublePair();
@@ -108,7 +143,8 @@ export class ChaosEventManager {
   }
 
   update(dt: number, runTime: number, callbacks: ChaosCallbacks): void {
-    if (runTime < 6) return;
+    if (this.levelMode === 'none') return;
+    if (!this.levelMode && runTime < 6) return;
 
     this.timer -= dt;
     if (this.timer > 0) return;
@@ -117,7 +153,7 @@ export class ChaosEventManager {
       const next = this.pickNextEvents(runTime);
       this.activeEvents = next;
       this.phase = 'WARNING';
-      this.totalDuration = next.length > 1 ? 3.0 : 2.6;
+      this.totalDuration = next.length > 1 ? 2.6 : 2.2;
       this.timer = this.totalDuration;
       callbacks.onWarning(next);
     } else if (this.phase === 'WARNING' && this.activeEvents.length > 0) {
@@ -131,10 +167,15 @@ export class ChaosEventManager {
       this.eventsSurvived++;
       this.activeEvents = [];
       this.phase = 'IDLE';
-      const minGap = runTime > 90 ? 11.5 : 12.5;
-      const maxGap = runTime > 90 ? 15.5 : 17.5;
-      this.totalDuration = minGap + Math.random() * (maxGap - minGap);
-      this.timer = this.totalDuration;
+      if (this.levelMode) {
+        this.totalDuration = this.levelInterval;
+        this.timer = this.levelInterval;
+      } else {
+        const minGap = runTime > 90 ? 11.5 : 12.5;
+        const maxGap = runTime > 90 ? 15.5 : 17.5;
+        this.totalDuration = minGap + Math.random() * (maxGap - minGap);
+        this.timer = this.totalDuration;
+      }
       callbacks.onEnd(ended);
     }
   }

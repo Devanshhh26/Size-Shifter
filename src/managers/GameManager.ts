@@ -7,11 +7,13 @@ import {
   TRAILS,
   type ChaosEventSpec,
   type FaceId,
+  type GameMode,
   type GameState,
   type SizeMode,
   type SkinId,
   type TrailId,
 } from '../types/game';
+import { LEVELS, type LevelDefinition } from '../data/levels';
 import { SaveManager } from './SaveManager';
 import { AudioManager } from './AudioManager';
 import { PhysicsManager } from './PhysicsManager';
@@ -58,6 +60,8 @@ export class GameManager {
   private readonly playables = new PlayablesBridge();
 
   private state: GameState = 'MENU';
+  private gameMode: GameMode = 'survival';
+  private activeLevelDef: LevelDefinition | null = null;
   private runTime = 0;
   private currentLevel = 1;
   private currentSpeed = BASE_RUN_SPEED;
@@ -129,8 +133,12 @@ export class GameManager {
     this.applySavedCosmetics();
 
     this.ui = new UIManager(uiRoot, {
-      onPlay: () => this.startRun(),
-      onRetry: () => this.startRun(),
+      onPlaySurvival: () => this.startSurvival(),
+      onOpenLevels: () => this.openLevels(),
+      onCloseLevels: () => this.goToMenu(),
+      onStartLevel: (levelId) => this.startLevel(levelId),
+      onNextLevel: () => this.startNextLevel(),
+      onRetry: () => this.retryCurrent(),
       onRevive: () => {
         void this.handleRevive();
       },
@@ -156,9 +164,9 @@ export class GameManager {
     });
     this.ui.setMuteUI(saved.sfxMuted, saved.musicMuted);
 
-    this.world.reset();
+    this.world.reset(null);
     this.handleResize();
-    this.ui.showMenu(saved.totalCoins, saved.bestScore);
+    this.ui.showMenu(saved.totalCoins, saved.bestScore, this.save.getTotalStars());
 
     this.bindEvents();
 
@@ -211,7 +219,7 @@ export class GameManager {
             this.ui.spawnCallout(`+${amount} 🪙`, '#34d399');
             const s = this.save.getData();
             if (this.state === 'MENU') {
-              this.ui.showMenu(s.totalCoins, s.bestScore);
+              this.ui.showMenu(s.totalCoins, s.bestScore, this.save.getTotalStars());
             }
           },
         });
@@ -234,7 +242,17 @@ export class GameManager {
   private closeShop(): void {
     this.audio.playClick();
     this.player.setShopPreview(false);
-    this.ui.hideShop(this.save.getData());
+    const s = this.save.getData();
+    this.ui.hideShop(s);
+    this.ui.showMenu(s.totalCoins, s.bestScore, this.save.getTotalStars());
+  }
+
+  private openLevels(): void {
+    this.audio.playClick();
+    this.audio.stopMusic();
+    this.state = 'MENU';
+    this.resetWorldState(null);
+    this.ui.showLevels(this.save.getData());
   }
 
   private handleSkinSelect(id: SkinId, cost: number): void {
@@ -326,12 +344,17 @@ export class GameManager {
       if (this.reviveInProgress) return;
       if (code === 'Space' || code === 'Enter') {
         e.preventDefault();
-        this.startRun();
+        this.retryCurrent();
+      }
+    } else if (this.state === 'LEVEL_COMPLETE') {
+      if (code === 'Space' || code === 'Enter') {
+        e.preventDefault();
+        this.startNextLevel();
       }
     } else if (this.state === 'MENU') {
       if (code === 'Space' || code === 'Enter') {
         e.preventDefault();
-        this.startRun();
+        this.startSurvival();
       }
     } else if (this.state === 'PAUSED') {
       if (code === 'Escape' || code === 'KeyP' || code === 'Space') {
@@ -389,16 +412,48 @@ export class GameManager {
     this.audio.playClick();
     this.audio.stopMusic();
     this.state = 'MENU';
-    this.resetWorldState();
+    this.gameMode = 'survival';
+    this.activeLevelDef = null;
+    this.resetWorldState(null);
     this.applySavedCosmetics();
     const saved = this.save.getData();
-    this.ui.showMenu(saved.totalCoins, saved.bestScore);
+    this.ui.showMenu(saved.totalCoins, saved.bestScore, this.save.getTotalStars());
+  }
+
+  private startSurvival(): void {
+    this.gameMode = 'survival';
+    this.activeLevelDef = null;
+    this.startRun();
+  }
+
+  private startLevel(levelId: number): void {
+    const def = LEVELS.find((l) => l.id === levelId) ?? LEVELS[0];
+    this.gameMode = 'level';
+    this.activeLevelDef = def;
+    this.startRun();
+  }
+
+  private startNextLevel(): void {
+    if (!this.activeLevelDef) {
+      this.startSurvival();
+      return;
+    }
+    const nextId = this.activeLevelDef.id < LEVELS.length ? this.activeLevelDef.id + 1 : 1;
+    this.startLevel(nextId);
+  }
+
+  private retryCurrent(): void {
+    if (this.gameMode === 'level' && this.activeLevelDef) {
+      this.startLevel(this.activeLevelDef.id);
+    } else {
+      this.startSurvival();
+    }
   }
 
   private startRun(): void {
     this.audio.unlock();
     this.audio.playClick();
-    this.resetWorldState();
+    this.resetWorldState(this.gameMode === 'level' ? this.activeLevelDef : null);
     this.applySavedCosmetics();
     this.state = 'PLAYING';
     this.ui.showPlaying();
@@ -406,10 +461,10 @@ export class GameManager {
     this.pushHudSnapshot();
   }
 
-  private resetWorldState(): void {
+  private resetWorldState(levelDef: LevelDefinition | null): void {
     this.runTime = 0;
     this.currentLevel = 1;
-    this.currentSpeed = BASE_RUN_SPEED;
+    this.currentSpeed = levelDef ? BASE_RUN_SPEED * levelDef.speedMult : BASE_RUN_SPEED;
     this.hitstopTimer = 0;
     this.trailTimer = 0;
     this.emberTimer = 0;
@@ -424,11 +479,14 @@ export class GameManager {
     this.player.setShieldBlink(false, 0);
     this.physics.reset();
     this.chaos.reset();
+    if (levelDef) {
+      this.chaos.configureForLevel(levelDef.chaosMode, levelDef.chaosEvent, levelDef.chaosInterval ?? 5);
+    }
     this.speedLines.hideAll();
     this.particles.clear();
     this.player.reset();
     this.cameraCtrl.reset();
-    this.world.reset();
+    this.world.reset(levelDef);
     const saved = this.save.getData();
     this.score.reset(saved.bestScore, saved.bestDistance);
     this.targetSkyColor.setHex(DEFAULT_SKY_COLOR);
@@ -436,6 +494,42 @@ export class GameManager {
     this.skyColor.copy(this.targetSkyColor);
     this.fogColor.copy(this.targetFogColor);
     this.fog.color.copy(this.fogColor);
+  }
+
+  private triggerLevelComplete(): void {
+    if (this.state !== 'PLAYING' || !this.activeLevelDef) return;
+    this.state = 'LEVEL_COMPLETE';
+    this.audio.stopMusic();
+    this.audio.playPurchase();
+    this.speedLines.hideAll();
+    this.particles.burstSmash(0, 2.2, this.player.position.z - 1.5, 0x4ade80, true);
+    this.particles.burstCoin(0, 2.0, this.player.position.z);
+    this.ui.flashScreen('#4ade80', 0.28);
+
+    const lv = this.activeLevelDef;
+    const coinsRun = this.score.getCoinsRun();
+    // 1★ clear, 2★ 50% coins (or no revive!), 3★ hit starCoinTarget!
+    let stars = 1;
+    if (coinsRun >= Math.ceil(lv.starCoinTarget * 0.5) || !this.revivedThisRun) stars = 2;
+    if (coinsRun >= lv.starCoinTarget) stars = 3;
+
+    const coinsDelta = Math.max(0, coinsRun - this.coinsSavedThisRun);
+    this.save.addCoins(coinsDelta + lv.clearBonus);
+    this.coinsSavedThisRun = coinsRun;
+    this.save.recordLevelClear(lv.id, stars, LEVELS.length);
+    this.pushHudSnapshot();
+
+    window.setTimeout(() => {
+      if (this.state !== 'LEVEL_COMPLETE') return;
+      this.ui.showLevelComplete({
+        levelId: lv.id,
+        stars,
+        coinsRun,
+        clearBonus: lv.clearBonus,
+        starCoinTarget: lv.starCoinTarget,
+        hasNext: lv.id < LEVELS.length,
+      });
+    }, 450);
   }
 
   private triggerGameOver(reason: string, knockbackX = 0, knockbackY = 9, knockbackZ = 8): void {
@@ -480,7 +574,9 @@ export class GameManager {
     const coinsDelta = Math.max(0, coinsEarned - this.coinsSavedThisRun);
     this.save.addCoins(coinsDelta);
     this.coinsSavedThisRun = coinsEarned;
-    const isNewBest = this.save.updateBest(finalScore, finalDist);
+    // Only persist best score during Survival Mode (Level Mode saves stars + bonuses)
+    const isNewBest =
+      this.gameMode === 'survival' ? this.save.updateBest(finalScore, finalDist) : false;
     this.playables.sendScore(finalScore);
     this.pushHudSnapshot();
 
@@ -568,6 +664,17 @@ export class GameManager {
       }
     } else if (this.state === 'GAMEOVER') {
       this.updateGameOver(rawDt);
+    } else if (this.state === 'LEVEL_COMPLETE') {
+      this.particles.update(rawDt);
+      this.player.updateVisuals(rawDt, 0, 0);
+      this.cameraCtrl.updatePlaying(
+        rawDt,
+        this.player.position,
+        this.player.size.getCurrentScale(),
+        true,
+        false,
+        1.0
+      );
     }
 
     this.skyColor.lerp(this.targetSkyColor, 1 - Math.exp(-3 * rawDt));
@@ -684,22 +791,27 @@ export class GameManager {
     this.runTime += dt;
     if (this.godCooldown > 0) this.godCooldown = Math.max(0, this.godCooldown - dt);
 
-    const targetSpeed = Math.min(MAX_RUN_SPEED, BASE_RUN_SPEED + this.runTime * 0.048);
+    const targetSpeed =
+      this.gameMode === 'level' && this.activeLevelDef
+        ? BASE_RUN_SPEED * this.activeLevelDef.speedMult
+        : Math.min(MAX_RUN_SPEED, BASE_RUN_SPEED + this.runTime * 0.048);
     this.currentSpeed += (targetSpeed - this.currentSpeed) * (1 - Math.exp(-2 * dt));
 
-    // Level progression callouts (matches WorldGenerator difficulty phases!)
-    const nextLevel = this.runTime < 30 ? 1 : this.runTime < 60 ? 2 : this.runTime < 120 ? 3 : 4;
-    if (nextLevel > this.currentLevel) {
-      this.currentLevel = nextLevel;
-      const msg =
-        nextLevel === 2
-          ? 'LEVEL 2! FASTER!'
-          : nextLevel === 3
-          ? 'LEVEL 3! COMBOS UP!'
-          : '🔥 MAX CHAOS! DOUBLE EVENTS!';
-      const col = nextLevel === 2 ? '#38bdf8' : nextLevel === 3 ? '#fb923c' : '#f43f5e';
-      this.ui.spawnCallout(msg, col);
-      this.audio.playChaosWarning();
+    // Level-up callouts apply in Survival Mode only
+    if (this.gameMode === 'survival') {
+      const nextLevel = this.runTime < 30 ? 1 : this.runTime < 60 ? 2 : this.runTime < 120 ? 3 : 4;
+      if (nextLevel > this.currentLevel) {
+        this.currentLevel = nextLevel;
+        const msg =
+          nextLevel === 2
+            ? 'LEVEL 2! FASTER!'
+            : nextLevel === 3
+            ? 'LEVEL 3! COMBOS UP!'
+            : '🔥 MAX CHAOS! DOUBLE EVENTS!';
+        const col = nextLevel === 2 ? '#38bdf8' : nextLevel === 3 ? '#fb923c' : '#f43f5e';
+        this.ui.spawnCallout(msg, col);
+        this.audio.playChaosWarning();
+      }
     }
 
     this.chaos.update(dt, this.runTime, this.getChaosCallbacks());
@@ -891,6 +1003,16 @@ export class GameManager {
     this.emitCosmeticTrail(dt, 0.055);
     this.speedLines.update(dt, this.player.position.z, this.currentSpeed, BASE_RUN_SPEED, MAX_RUN_SPEED);
     this.score.update(dt, Math.max(0, -this.player.position.z));
+
+    // Check Finish Line crossing in Level Mode!
+    if (
+      this.gameMode === 'level' &&
+      this.activeLevelDef &&
+      -this.player.position.z >= this.activeLevelDef.targetDistance
+    ) {
+      this.triggerLevelComplete();
+      return;
+    }
 
     this.player.updateVisuals(dt, this.currentSpeed, slipFactor);
     this.particles.update(dt);
@@ -1179,6 +1301,10 @@ export class GameManager {
     }
 
     this.ui.updateHUD({
+      mode: this.gameMode,
+      levelNumber: this.activeLevelDef?.id ?? this.currentLevel,
+      levelName: this.activeLevelDef?.name ?? '',
+      targetDistance: this.activeLevelDef?.targetDistance ?? 0,
       distance: this.score.getDistance(),
       score: this.score.getScore(),
       coinsRun: this.score.getCoinsRun(),
